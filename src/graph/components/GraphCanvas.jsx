@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import cytoscape from 'cytoscape';
-import { relationLabel } from '../filter.js';
+import dagre from '@dagrejs/dagre';
+import { isMainConcept, relationLabel } from '../filter.js';
 
 export function GraphCanvas({ graph, visibleGraph = graph, selected, changes, onSelect }) {
   const container = useRef(null);
@@ -47,8 +48,11 @@ export function GraphCanvas({ graph, visibleGraph = graph, selected, changes, on
     cy.style().selector('node').style({
       width: narrow ? 128 : 156, height: narrow ? 72 : 68,
       'text-max-width': narrow ? 112 : 140,
+    }).selector('node.cg-support').style({
+      width: narrow ? 104 : 118, height: narrow ? 52 : 46, 'text-max-width': narrow ? 92 : 104,
     }).selector('edge').style('text-max-width', narrow ? 44 : 80).update();
-    if (cy.nodes().length <= 12) {
+    // A grid suits a few main ideas; main ideas with their details read best as connected clusters.
+    if (cy.nodes().length <= 12 && !cy.nodes('.cg-support').length) {
       // Keep related topics next to one another in a stable, compact layout.
       const order = [];
       const visited = new Set();
@@ -68,7 +72,26 @@ export function GraphCanvas({ graph, visibleGraph = graph, selected, changes, on
         positions.set(node.id(), { x: column * (narrow ? 204 : 248), y: row * (narrow ? 142 : 176) });
       });
       cy.layout({ name: 'preset', positions: node => positions.get(node.id()), fit: false, animate: false }).run();
+    } else if (cy.nodes().length <= 40) {
+      // A lecture or two: layered like a flowchart, so labels stay readable once fitted. Each
+      // cluster is laid out on its own, largest first, and clusters wrap into rows about as wide as
+      // the canvas, so a wide graph does not shrink every label to fit.
+      const positions = new Map(), gap = narrow ? 36 : 56, rowWidth = Math.max(cy.width() - 2 * gap, 360);
+      let x = 0, y = 0, rowHeight = 0;
+      for (const cluster of cy.elements().components().sort((a, b) => b.nodes().length - a.nodes().length)) {
+        const layout = new dagre.graphlib.Graph().setDefaultEdgeLabel(() => ({}))
+          .setGraph({ rankdir: 'TB', ranksep: narrow ? 56 : 70, nodesep: narrow ? 18 : 28 });
+        cluster.nodes().forEach(node => layout.setNode(node.id(), { width: node.width(), height: node.height() }));
+        cluster.edges().forEach(edge => layout.setEdge(edge.source().id(), edge.target().id()));
+        dagre.layout(layout);
+        const { width = 0, height = 0 } = layout.graph();
+        if (x > 0 && x + width > rowWidth) { x = 0; y += rowHeight + gap; rowHeight = 0; }
+        cluster.nodes().forEach(node => { const placed = layout.node(node.id()); positions.set(node.id(), { x: x + placed.x, y: y + placed.y }); });
+        x += width + gap; rowHeight = Math.max(rowHeight, height);
+      }
+      cy.layout({ name: 'preset', positions: node => positions.get(node.id()), fit: false, animate: false }).run();
     } else {
+      // A whole course: a force layout uses the space better than long chains of layers.
       cy.layout({ name: 'cose', animate: false, fit: false, nodeDimensionsIncludeLabels: true,
         nodeRepulsion: () => 4500, nodeOverlap: 24, idealEdgeLength: () => 95,
         componentSpacing: 60, numIter: 1000, randomize: true,
@@ -83,6 +106,7 @@ export function GraphCanvas({ graph, visibleGraph = graph, selected, changes, on
         { selector: 'node, edge', style: { 'transition-property': 'opacity', 'transition-duration': motion.matches ? '0ms' : '180ms' } },
         { selector: 'node', style: { label: 'data(label)', shape: 'roundrectangle', 'background-color': '#183328', color: '#e0ebe4', 'font-family': 'system-ui, sans-serif', 'font-weight': 500, 'font-size': 14, 'line-height': 1.25, 'text-valign': 'center', 'text-halign': 'center', width: 156, height: 68, padding: 8, 'text-wrap': 'wrap', 'text-max-width': 140, 'border-width': 1.5, 'border-color': '#587f6b' } },
         { selector: 'edge', style: { width: 1.2, 'line-color': '#355345', 'target-arrow-color': '#355345', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', 'arrow-scale': 0.65 } },
+        { selector: 'node.cg-support', style: { 'font-size': 12, 'font-weight': 400, width: 118, height: 46, 'text-max-width': 104, 'background-color': '#122019', 'border-color': '#3d5d4c', color: '#b9cfc2' } },
         { selector: '.cg-new', style: { 'background-color': '#342e1d', 'border-color': '#c9aa61', 'line-color': '#b99b51', 'target-arrow-color': '#b99b51' } },
         { selector: '.cg-focus', style: { 'background-color': '#244c3a', 'border-color': '#b6f3d3', 'border-width': 2.5 } },
         { selector: 'edge.cg-connected', style: { label: 'data(label)', color: '#d4e9dd', 'font-size': 11, 'text-wrap': 'wrap', 'text-background-color': '#0d1611', 'text-background-opacity': 1, 'text-background-padding': '4px', 'text-background-shape': 'roundrectangle', 'line-color': '#98d0b1', 'target-arrow-color': '#98d0b1', width: 2 } },
@@ -126,6 +150,7 @@ export function GraphCanvas({ graph, visibleGraph = graph, selected, changes, on
         if (!element.length) element = cy.add({ data: { id: node.id, label: node.label } });
         else element.data('label', node.label);
         element.toggleClass('cg-new', changes.nodes.includes(node.id));
+        element.toggleClass('cg-support', !isMainConcept(node));
       }
       for (const edge of graph.edges) {
         let element = cy.getElementById(edge.id);

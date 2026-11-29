@@ -10,7 +10,7 @@ import { createModelEnricher, type EnrichmentCall } from './enrichment/harness.t
 import { ENRICHMENT_PROMPT_VERSION } from './enrichment/prompts/v2.ts';
 import { registerLectureFixtures } from './index.ts';
 import { createModelSegmenter, type SegmentationCall } from './segmentation/harness.ts';
-import { SEGMENTATION_PROMPT_VERSION } from './segmentation/prompts/v2.ts';
+import { SEGMENTATION_PROMPT_VERSION } from './segmentation/prompts/v3.ts';
 import { createLectureService } from './service.ts';
 import { createMemoryStore } from './store/memory.ts';
 

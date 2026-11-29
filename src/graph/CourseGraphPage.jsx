@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { loadGraph, retryIndexing } from './api.js';
-import { filterGraph, relationLabel } from './filter.js';
+import { indexLecture, loadGraph, retryIndexing } from './api.js';
+import { filterGraph, isMainConcept, relationLabel } from './filter.js';
 import { GraphCanvas } from './components/GraphCanvas.jsx';
 import { SourceReferences } from './components/SourceReferences.jsx';
 import { indexingErrorMessage } from './errors.js';
@@ -51,9 +51,18 @@ export function CourseGraphPage({ course }) {
   const failures = data?.jobs.filter(job => job.state === 'failed' && !data.jobs.some(other => other.lectureId === job.lectureId && other.revision > job.revision)) ?? [];
   const curated = data?.lectures.some(item => item.pipeline === 'curated-local');
   const recent = data?.lectures.find(item => item.id === changes.lectureId);
+  // A student's own lectures captured before the graph existed (or while it was offline).
+  const unindexed = data?.personal ? data.availableLectures.filter(item => item.available
+    && !data.lectures.some(indexed => indexed.id === item.id) && !data.jobs.some(job => job.lectureId === item.id)) : [];
   async function retry(job) {
     setRetrying(job.id);
-    try { await retryIndexing(job); setRefresh(value => value + 1); }
+    try { await retryIndexing(course.id, job); setRefresh(value => value + 1); }
+    catch (problem) { setError(problem.message); }
+    finally { setRetrying(''); }
+  }
+  async function build() {
+    setRetrying('build');
+    try { for (const item of unindexed) await indexLecture(course.id, item.id); setRefresh(value => value + 1); }
     catch (problem) { setError(problem.message); }
     finally { setRetrying(''); }
   }
@@ -64,6 +73,9 @@ export function CourseGraphPage({ course }) {
     {error && <div className="cg-notice cg-error" role="alert">{error} <button className="secondary" onClick={() => setRefresh(value => value + 1)}>Reconnect</button></div>}
     {!data && !error && <p className="cg-notice" role="status">Loading course graph…</p>}
     {curated && <p className="cg-notice">Curated demo · Built from the course slides.</p>}
+    {data?.personal && <p className="cg-notice">Built from your own live lectures · Only you can see this graph. Each lecture is added when you stop listening.</p>}
+    {data?.providerConfigured && unindexed.length > 0 && <div className="cg-notice cg-build"><span>{unindexed.length === 1 ? `${unindexed[0].title} is` : `${unindexed.length} saved lectures are`} not in the graph yet.</span>
+      <button className="secondary" disabled={retrying === 'build'} onClick={build}>{retrying === 'build' ? 'Adding…' : unindexed.length === 1 ? 'Add it to the graph' : 'Add them to the graph'}</button></div>}
     {data && !curated && !data.providerConfigured && <p className="cg-notice">Graph generation needs a Gemini or DeepSeek API key configured on the server. Saved concepts remain available.</p>}
     <div aria-live="polite" aria-atomic="true" className="cg-status">
       {pending.length ? <p>Updating graph… {pending.length} lecture{pending.length === 1 ? '' : 's'} waiting or processing.</p> : recent ? <p>Updated from lecture {recent.id} · {changes.nodes.length} new concepts · {changes.edges.length} new connections{!changes.nodes.length && !changes.edges.length ? ' · Existing concepts and source references refreshed.' : ''}</p> : null}
@@ -77,13 +89,13 @@ export function CourseGraphPage({ course }) {
         <label>Relationship<select value={relation} onChange={event => setRelation(event.target.value)}><option value="">All relationships</option>{[...new Set(published.edges.map(edge => edge.relation))].sort().map(value => <option key={value} value={value}>{relationLabel(value)}</option>)}</select></label>
         <button className="secondary" onClick={() => { setSearch(''); setLecture(''); setRelation(''); setSelected(''); setNeighborsOnly(false); }}>Reset</button>
       </div>
-      {!published.nodes.length ? <div className="cg-empty"><span>✧</span><h2>Your graph starts with a completed lecture.</h2><p>Once a lecture’s transcript and slides are saved and its completion event arrives, its concepts will appear here automatically.</p><p>{data.lectures.length ? `${data.lectures.length} lectures processed; no supported concepts were extracted.` : 'No lectures have been indexed yet.'}</p></div> : <>
-        <div className="cg-legend"><span><i/> Course concept</span><span><i className="cg-new-dot"/> New in latest update</span><span>{visible.nodes.length} concepts shown</span></div>
+      {!published.nodes.length ? <div className="cg-empty"><span>✧</span><h2>Your graph starts with a completed lecture.</h2><p>{data.personal ? 'Capture a lecture live from this course. When you stop listening, its main ideas and how they connect appear here.' : 'Once a lecture’s transcript and slides are saved and its completion event arrives, its concepts will appear here automatically.'}</p><p>{data.lectures.length ? `${data.lectures.length} lectures processed; no supported concepts were extracted.` : 'No lectures have been indexed yet.'}</p></div> : <>
+        <div className="cg-legend"><span><i/> Course concept</span>{published.nodes.some(item => !isMainConcept(item)) && <span><i className="cg-support-dot"/> Supporting detail</span>}<span><i className="cg-new-dot"/> New in latest update</span><span>{visible.nodes.length} concepts shown</span></div>
         <div className="cg-workspace"><div>
           <GraphCanvas graph={published} visibleGraph={visible} selected={selected} changes={changes} onSelect={setSelected}/>
           {!visible.nodes.length && <p className="cg-notice">No concepts match these filters.</p>}
         </div><aside className="cg-detail" aria-label="Selected concept" ref={detailPanel}>
-          {node ? <><div className="eyebrow">SELECTED CONCEPT</div><h2>{node.label}</h2>
+          {node ? <><div className="eyebrow">{isMainConcept(node) ? 'MAIN IDEA' : 'SUPPORTING DETAIL'}</div><h2>{node.label}</h2>
             <h3>Summary</h3><p className="cg-summary">{node.summary || 'A summary has not been generated for this concept yet.'}</p>
             <label className="cg-neighbors"><input type="checkbox" checked={neighborsOnly} onChange={event => setNeighborsOnly(event.target.checked)}/> Show only this concept and neighbors</label>
             <details className="cg-sources" key={node.id}><summary>Sources ({node.references.length})</summary><SourceReferences courseId={course.id} references={node.references}/></details>

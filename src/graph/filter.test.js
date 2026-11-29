@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { filterGraph } from './filter.js';
+import { filterGraph, isMainConcept } from './filter.js';
 const graph = {
   nodes: [
     { id: 'bc', label: 'Behavior cloning', aliases: ['BC'], lectureIds: ['1', '3'] },
@@ -24,4 +24,10 @@ test('alias search and neighbor inspection include one-hop connections only', ()
   assert.deepEqual(result.nodes.map(node => node.id), ['bc', 'policy']);
   const neighbors = filterGraph(graph, { selected: 'policy', neighborsOnly: true });
   assert.deepEqual(neighbors.nodes.map(node => node.id), ['bc', 'policy', 'rl']);
+});
+
+test('concepts are main ideas unless every lecture treats them as a supporting detail', () => {
+  assert.equal(isMainConcept({ id: 'legacy' }), true, 'graphs from before supporting details');
+  assert.equal(isMainConcept({ id: 'main', mainLectureIds: ['1'] }), true);
+  assert.equal(isMainConcept({ id: 'detail', mainLectureIds: [] }), false);
 });

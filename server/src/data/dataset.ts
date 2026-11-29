@@ -16,14 +16,28 @@ export interface LectureSource {
   load(courseId: string, lectureId: string): Promise<Lecture>;
   list(courseId: string): Promise<{ id: string; title: string; available: boolean }[]>;
 }
+/** Reads the courses whose materials are files on disk. A string root serves the AI course (tests). */
 export class DatasetSource implements LectureSource {
-  constructor(private root = fileURLToPath(new URL('../../../datasets/cs690s/', import.meta.url))) {}
-  private async manifest(courseId: string) {
-    if (courseId !== 'ai') throw new Error('No dataset source is configured for this course.');
-    return manifestSchema.parse(JSON.parse(await readFile(resolve(this.root, 'manifest.json'), 'utf8')));
+  private roots: Record<string, string>;
+  constructor(roots: string | Record<string, string> = Object.fromEntries(Object.entries(COURSE_DATASETS).map(([id, folder]) => [id, path.join(repoRoot, folder)]))) {
+    this.roots = typeof roots === 'string' ? { ai: roots } : roots;
   }
-  private async safePath(path: string) {
-    const root = await realpath(this.root);
+  private root(courseId: string) {
+    const root = this.roots[courseId];
+    if (!root) throw new Error('No dataset source is configured for this course.');
+    return root;
+  }
+  private async manifest(courseId: string) {
+    let text: string;
+    try { text = await readFile(resolve(this.root(courseId), 'manifest.json'), 'utf8'); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error('This course’s materials are not on this computer yet.');
+      throw error;
+    }
+    return manifestSchema.parse(JSON.parse(text));
+  }
+  private async safePath(courseId: string, path: string) {
+    const root = await realpath(this.root(courseId));
     const target = await realpath(resolve(root, path));
     if (!target.startsWith(root + sep)) throw new Error('Source path must stay inside the dataset folder.');
     return target;
@@ -43,7 +57,7 @@ export class DatasetSource implements LectureSource {
       const paths = (textPaths.length ? textPaths : material.files.filter(path => path.endsWith(kind === 'slides' ? '.pdf' : '.vtt'))).sort();
       // A listed but missing file means the writer has not completed its handoff.
       for (const path of paths) {
-        const file = await this.safePath(path);
+        const file = await this.safePath(courseId, path);
         const url = material.source_url;
         if (url && !['http:', 'https:'].includes(new URL(url).protocol)) throw new Error('Unsupported source URL protocol.');
         if (path.endsWith('.pdf')) {
@@ -78,6 +92,8 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../
 
 /** Library course ID → dataset folder. 'ai' matches the course ID the frontend already uses. */
 const COURSE_DATASETS: Record<string, string> = { ai: 'datasets/cs690s', cs50: 'datasets/cs50', cv: '.local/course-imports/cs670' };
+/** True for the built-in courses whose materials are files; every other course is the student's own. */
+export const isDatasetCourse = (courseId: string) => Object.hasOwn(COURSE_DATASETS, courseId);
 
 const Material = z.object({ title: z.string(), source_url: z.string().optional(), files: z.array(z.string()).default([]) });
 const ManifestSchema = z.object({

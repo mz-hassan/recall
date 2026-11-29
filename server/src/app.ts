@@ -1,15 +1,18 @@
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { ZodError } from 'zod';
 import type { Config } from './config.ts';
 import { datasetRoutes } from './data/routes.ts';
 import type { ModelProvider } from './llm/index.ts';
 import {
-  createLectureService, createMemoryStore, createModelEnricher, createModelSegmenter, lectureFeature, registerLectureFixtures,
+  createLectureService, createMemoryStore, createModelEnricher, createModelSegmenter, LIVE_DECISION_WORDS, lectureFeature, registerLectureFixtures,
   type LectureStore,
 } from './features/lecture/index.ts';
 import type { LectureService } from './features/lecture/service.ts';
 import { readingsFeature, registerReadingsFixtures } from './features/readings/index.ts';
-import { registerGraphRoutes, type GraphServiceSource } from './features/graph/routes.ts';
+import { registerGraphRoutes, resolveGraphService, type GraphAccess, type GraphServiceSource } from './features/graph/routes.ts';
+import { personalGraphId } from './features/graph/personal.ts';
+import { isDatasetCourse } from './data/dataset.ts';
+import type { LectureKey } from '../../shared/contracts/lecture.ts';
 import { GraphError, type GraphService } from './features/graph/service.ts';
 import type { PlatformRepository } from './platform/repository.ts';
 import { createUserLectureRuntimes } from './platform/lectureRuntime.ts';
@@ -63,13 +66,33 @@ export async function buildApp({
   const service = lectureService ?? createLectureService({
     store,
     createSegmenter: () => createModelSegmenter({ provider, onCall: call => app.log.info({ segmentation: call }, 'segmentation') }),
-    createMicrophoneSegmenter: () => createModelSegmenter({ provider, minWords: 20, onCall: call => app.log.info({ segmentation: call }, 'segmentation') }),
+    createMicrophoneSegmenter: () => createModelSegmenter({ provider, minWords: LIVE_DECISION_WORDS, onCall: call => app.log.info({ segmentation: call }, 'segmentation') }),
     createEnricher: () => createModelEnricher({ provider, includeOpen: true, onCall: call => app.log.info({ enrichment: call }, 'enrichment') }),
     onError: error => app.log.error(error),
   });
   app.addHook('onClose', async () => service.close());
-  const runtimes=repository?createUserLectureRuntimes(repository,provider,error=>app.log.error(error)):undefined;
+  // Skipped calls (text gathered for the next decision) would log every 12 seconds; decisions are enough.
+  const runtimes=repository?createUserLectureRuntimes(repository,provider,error=>app.log.error(error),
+    call=>{ if(call.outcome!=='skipped')app.log.info({ segmentation: call }, 'segmentation'); }):undefined;
   if(runtimes)app.addHook('onClose',async()=>runtimes.close());
+  // Built-in courses share one graph (CV only for enrolled students, like its files). A student's
+  // own course has a personal graph, built from their live lectures and visible only to them.
+  const graphAccess: GraphAccess | undefined = repository ? async (request, courseId) => {
+    if (isDatasetCourse(courseId)) {
+      if (courseId === 'cv') await requireCourse(request, repository, 'cv');
+      return { graphId: courseId, personal: false };
+    }
+    const user = await requireCourse(request, repository, courseId);
+    return { graphId: personalGraphId(courseId, user.id), personal: true };
+  } : undefined;
+  // Stopping a live capture adds that lecture to the student's graph of their own course. Built-in
+  // courses are indexed from their files instead, and the fixture provider cannot build graphs.
+  const onLiveFinished = graphAccess && graphProviderConfigured ? async (request: FastifyRequest, key: LectureKey) => {
+    const graph = resolveGraphService(graphService);
+    if (isDatasetCourse(key.courseId) || !graph) return;
+    const { graphId } = await graphAccess(request, key.courseId);
+    await graph.complete({ courseId: graphId, lectureId: key.lectureId, revision: Math.floor(Date.now() / 1000) });
+  } : undefined;
   await app.register(async api => {
     if (repository) api.addHook('preHandler', async request => {
       if (request.routeOptions.url === '/api/datasets/:courseId/*' && (request.params as {courseId:string}).courseId === 'cv') {
@@ -85,9 +108,9 @@ export async function buildApp({
     api.get('/health', async () => ({ ok: true, provider: provider.name, model: provider.model,accounts:repository?'database':'fixture' }));
     if(repository&&runtimes)await api.register(platformRoutes,{repository,runtimes,store,service,provider});
     await api.register(datasetRoutes);
-    await api.register(lectureFeature, { service, store, provider, decoder: speechDecoder,repository,resolve:runtimes?(request=>runtimes.resolve(request)):undefined });
+    await api.register(lectureFeature, { service, store, provider, decoder: speechDecoder,repository,resolve:runtimes?(request=>runtimes.resolve(request)):undefined, onLiveFinished });
     await api.register(readingsFeature, { provider });
   }, { prefix: '/api' });
-  registerGraphRoutes(app, graphService, graphProviderConfigured);
+  registerGraphRoutes(app, graphService, graphProviderConfigured, graphAccess);
   return app;
 }

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { LectureService } from '../service.ts';
 import { createSpeechDecoder, SpeechError, type SpeechDecoder } from './worker.ts';
 import type { RuntimeResolver } from '../../../platform/lectureRuntime.ts';
+import type { LectureKey } from '../../../../../shared/contracts/lecture.ts';
 
 // Any enrolled course's lecture can be captured live; the same key format as the stream routes.
 const Params = z.object({ courseId: z.string().regex(/^[a-z0-9-]{1,40}$/i), lectureId: z.string().regex(/^[0-9]{1,4}$/) });
@@ -24,7 +25,10 @@ async function localOnly(request: FastifyRequest) {
   }
 }
 
-export async function microphoneRoutes(app: FastifyInstance, deps: { service: LectureService; decoder?: SpeechDecoder; resolve?: RuntimeResolver }) {
+/** Runs after a live capture is finished and saved, e.g. to add the lecture to the knowledge graph. */
+export type LiveFinished = (request: FastifyRequest, key: LectureKey) => Promise<void>;
+
+export async function microphoneRoutes(app: FastifyInstance, deps: { service: LectureService; decoder?: SpeechDecoder; resolve?: RuntimeResolver; onLiveFinished?: LiveFinished }) {
   const decoder=deps.decoder??createSpeechDecoder(),runtime=deps.resolve??(async()=>deps);
   app.addHook('onClose', async () => decoder.close());
   app.get('/speech/status', { preHandler: localOnly }, async () => decoder.status());
@@ -56,6 +60,8 @@ export async function microphoneRoutes(app: FastifyInstance, deps: { service: Le
     const session = service.microphone(key, runId);
     await session.finish();
     if('flush' in resolved&&typeof resolved.flush==='function')await resolved.flush();
+    // The capture is saved either way: a graph that cannot start now is retried from its page.
+    await deps.onLiveFinished?.(request, key).catch(error => request.log.warn({ error: error instanceof Error ? error.message : String(error) }, 'Knowledge graph update did not start'));
     return session.state();
   });
 }

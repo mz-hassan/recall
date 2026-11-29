@@ -13,7 +13,7 @@ test('dataset adapter reads both lectures, cleans slide markup, and returns stab
   assert.ok(rl.sources.some(item => item.title.endsWith('transcript')));
   assert.ok(rl.sources.some(item => item.title.endsWith('slides')));
   assert.equal((await source.load('ai', '1')).contentHash, bc.contentHash);
-  await assert.rejects(source.load('cv', '1'), /No dataset/);
+  await assert.rejects(source.load('not-a-course', '1'), /No dataset/);
   await assert.rejects(source.load('ai', '9999'), /not found/);
 });
 test('PDF-only slide handoff yields real page citations and dataset paths cannot escape their root', async () => {

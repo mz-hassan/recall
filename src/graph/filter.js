@@ -1,4 +1,6 @@
 export const relationLabel = relation => relation.replaceAll('_', ' ');
+/** A main idea of at least one lecture. Graphs from before supporting details existed show every concept as main. */
+export const isMainConcept = node => !Array.isArray(node.mainLectureIds) || node.mainLectureIds.length > 0;
 export function filterGraph(graph, { lecture = '', relation = '', search = '', selected = '', neighborsOnly = false }) {
   let nodes = graph.nodes.filter(node => !lecture || node.lectureIds.includes(lecture));
   const availableIds = new Set(nodes.map(node => node.id));

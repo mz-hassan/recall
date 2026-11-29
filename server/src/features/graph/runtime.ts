@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Collection, MongoClient } from 'mongodb';
 import { connectGraphRepository } from '../../db/graphRepository.ts';
-import { DatasetSource } from '../../data/dataset.ts';
+import { DatasetSource, type LectureSource } from '../../data/dataset.ts';
 import type { ModelProvider } from '../../llm/provider.ts';
 import { GraphService } from './service.ts';
 
@@ -11,7 +11,8 @@ const HEARTBEAT_MS = 10_000;
 const LEASE_MS = 30_000;
 
 /** Keeps the graph worker independent of the live lecture API and reconnects after outages. */
-export function startGraphRuntime(mongo: { uri: string; database: string }, provider: ModelProvider, onUnavailable: (message: string) => void) {
+export function startGraphRuntime(mongo: { uri: string; database: string }, provider: ModelProvider, onUnavailable: (message: string) => void,
+  source: LectureSource = new DatasetSource()) {
   const owner = crypto.randomUUID();
   const shutdown = new AbortController();
   const { signal } = shutdown;
@@ -39,7 +40,7 @@ export function startGraphRuntime(mongo: { uri: string; database: string }, prov
       locks = client.db(mongo.database).collection<Lease>('graphWorkerLease');
       await acquire(locks);
       signal.throwIfAborted();
-      worker = new GraphService(connected.repository, new DatasetSource(), provider);
+      worker = new GraphService(connected.repository, source, provider);
       await worker.recover();
       signal.throwIfAborted();
       service = worker;

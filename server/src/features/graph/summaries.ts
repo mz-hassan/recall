@@ -2,11 +2,12 @@ import { z } from 'zod';
 import { extractionSchema, type Extraction, type IndexedLecture } from '../../../../shared/contracts/graph.ts';
 import type { ModelProvider } from '../../llm/provider.ts';
 import { validateEvidence, type Checkpoints } from './harness.ts';
+import { mainConceptLimit, supportLimit } from './prompts/overview.ts';
 
 export const summaryVersion = 'concept-summaries-v1';
 const summarySchema = z.object({ summaries: z.array(z.object({
   conceptKey: z.string(), summary: z.string().trim().min(40).max(1000),
-})).max(6) });
+})).max(mainConceptLimit + supportLimit) });
 export function attachSummaries(extraction: Extraction, result: z.infer<typeof summarySchema>): Extraction {
   const parsed = summarySchema.parse(result);
   const summaries = new Map(parsed.summaries.map(item => [item.conceptKey, item.summary]));
@@ -28,7 +29,7 @@ export async function summarizeConcepts(indexed: IndexedLecture, provider: Model
   let validationError: string | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
     const result = await provider.generateStructured({ task: 'graph.summarize-concepts', schema: summarySchema, signal,
-      instructions: `Write a short, useful explanation for EACH supplied main concept. Return JSON with summaries [{conceptKey, summary}].
+      instructions: `Write a short, useful explanation for EACH supplied concept (main ideas and the details that support them). Return JSON with summaries [{conceptKey, summary}].
 Use only the supplied lecture evidence. Explain what the concept means, the central idea or mechanism, and its role in this lecture.
 Use 2–4 concise sentences in plain language, roughly 45–85 words. Explain rather than quoting the transcript or merely restating the label.
 Do not introduce unsupported facts, examples, equations or claims. Do not describe other concepts instead of this one.

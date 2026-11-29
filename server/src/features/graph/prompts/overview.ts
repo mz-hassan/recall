@@ -1,5 +1,11 @@
-export const overviewVersion = 'main-concepts-v2';
+// v3: the model still picks the main ideas; the code then adds each main idea's best-supported
+// details and their extracted connections (see selectOverview), so a lecture whose main ideas are
+// not directly related still shows how each one is built up instead of unconnected boxes.
+export const overviewVersion = 'main-concepts-v3';
 export const mainConceptLimit = 6;
+/** Supporting details shown per main idea, and in total for one lecture. */
+export const supportPerMain = 2;
+export const supportLimit = 10;
 export const overviewInstructions = `Select the main teaching topics for a course-level knowledge graph.
 Read the supplied full lecture materials and review the candidates from ONE ENTIRE lecture, not an individual transcript segment.
 Return JSON with conceptKeys (existing concept IDs) and edgeIds (existing relationship IDs).

@@ -1,7 +1,7 @@
 import type { FastifyRequest } from 'fastify';
 import { createMemoryStore } from '../features/lecture/store/memory.ts';
 import { createLectureService } from '../features/lecture/service.ts';
-import { createModelSegmenter } from '../features/lecture/segmentation/harness.ts';
+import { createModelSegmenter, LIVE_DECISION_WORDS, type SegmentationCall } from '../features/lecture/segmentation/harness.ts';
 import { createModelEnricher } from '../features/lecture/enrichment/harness.ts';
 import type { LectureStore } from '../features/lecture/store/types.ts';
 import type { ModelProvider } from '../llm/types.ts';
@@ -9,7 +9,8 @@ import type { LectureKey, TimelineSnapshotEvent } from '../../../shared/contract
 import { requireCourse, AccountError } from './auth.ts';
 import type { PlatformRepository, SavedRun } from './repository.ts';
 
-export function createUserLectureRuntimes(repository: PlatformRepository, provider: ModelProvider, onError: (error: unknown) => void = () => {}) {
+export function createUserLectureRuntimes(repository: PlatformRepository, provider: ModelProvider, onError: (error: unknown) => void = () => {},
+  onSegmentation: (call: SegmentationCall) => void = () => {}) {
   const runtimes = new Map<string, ReturnType<typeof build>>();
   function build(userId: string, kind: SavedRun['kind']) {
     const memory = createMemoryStore();
@@ -32,7 +33,8 @@ export function createUserLectureRuntimes(repository: PlatformRepository, provid
       return (...args: unknown[]) => { const result = (method as (...args: unknown[]) => unknown).apply(target,args); checkpoint(args[0] as LectureKey); return result; };
     } });
     const service = createLectureService({ store,
-      createSegmenter:()=>createModelSegmenter({provider}), createMicrophoneSegmenter:()=>createModelSegmenter({provider,minWords:20}),
+      createSegmenter:()=>createModelSegmenter({provider,onCall:onSegmentation}),
+      createMicrophoneSegmenter:()=>createModelSegmenter({provider,minWords:LIVE_DECISION_WORDS,onCall:onSegmentation}),
       createEnricher:()=>createModelEnricher({provider,includeOpen:true}), onError });
     async function load(key: LectureKey) {
       const id=key.courseId+'/'+key.lectureId;

@@ -15,12 +15,13 @@ import type { PlatformRepository } from '../../platform/repository.ts';
 
 export { createLectureService } from './service.ts';
 export { createMemoryStore } from './store/memory.ts';
-export { createModelSegmenter } from './segmentation/harness.ts';
+export { createModelSegmenter, LIVE_DECISION_WORDS } from './segmentation/harness.ts';
 export { createModelEnricher } from './enrichment/harness.ts';
 export type { LectureStore } from './store/types.ts';
 
 /** Registers every live lecture route. */
-export async function lectureFeature(app: FastifyInstance, deps: { service: LectureService; store: LectureStore; provider: ModelProvider; decoder?: import('./microphone/worker.ts').SpeechDecoder; resolve?:RuntimeResolver;repository?:PlatformRepository }) {
+export async function lectureFeature(app: FastifyInstance, deps: { service: LectureService; store: LectureStore; provider: ModelProvider; decoder?: import('./microphone/worker.ts').SpeechDecoder; resolve?:RuntimeResolver;repository?:PlatformRepository;
+  onLiveFinished?: import('./microphone/routes.ts').LiveFinished }) {
   await app.register(streamRoutes, deps);
   await app.register(interactRoutes, deps);
   await app.register(microphoneRoutes, deps);

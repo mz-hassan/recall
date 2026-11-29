@@ -10,7 +10,9 @@ const refs = (items: Reference[]) => [...new Map(items.map(ref => [JSON.stringif
 export function mergeLecture(previous: Graph, indexed: IndexedLecture, completion: Completion, contentHash: string, pipeline: string): Graph {
   const nodes = new Map<string, Concept>();
   const edges = new Map<string, Edge>();
-  for (const node of previous.nodes) nodes.set(node.id, { ...node, aliases: [...node.aliases], references: node.references.filter(ref => ref.lectureId !== indexed.lectureId) });
+  for (const node of previous.nodes) nodes.set(node.id, { ...node, aliases: [...node.aliases], references: node.references.filter(ref => ref.lectureId !== indexed.lectureId),
+    // Concepts from before the main/supporting split were all main ideas of their lectures.
+    mainLectureIds: (node.mainLectureIds ?? node.lectureIds).filter(id => id !== indexed.lectureId) });
   for (const edge of previous.edges) edges.set(edge.id, { ...edge, references: edge.references.filter(ref => ref.lectureId !== indexed.lectureId) });
   const aliases = new Map<string, Set<string>>();
   const keys = new Map<string, string>();
@@ -50,6 +52,7 @@ export function mergeLecture(previous: Graph, indexed: IndexedLecture, completio
       const node = nodes.get(id) ?? { id, label: concept.label, aliases: [], lectureIds: [], references: [] };
       node.aliases = unique([...node.aliases, concept.label, concept.key, ...concept.aliases]);
       if (concept.summary) node.summary = concept.summary;
+      if (concept.main !== undefined) node.mainLectureIds = unique([...(node.mainLectureIds ?? []).filter(id => id !== indexed.lectureId), ...(concept.main ? [indexed.lectureId] : [])]);
       node.references = refs([...node.references, ...citations(concept.citations)]);
       nodes.set(id, node); register(node); keys.set(normalize(concept.key), id); mapping.set(concept.key, id);
     }

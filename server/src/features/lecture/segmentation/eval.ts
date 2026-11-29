@@ -10,7 +10,7 @@ import { formatLectureTime } from './passthrough.ts';
 import { createLectureService } from '../service.ts';
 import { createMemoryStore } from '../store/memory.ts';
 import { createModelSegmenter, type SegmentationCall } from './harness.ts';
-import { SEGMENTATION_PROMPT_VERSION } from './prompts/v2.ts';
+import { SEGMENTATION_PROMPT_VERSION } from './prompts/v3.ts';
 
 const { values } = parseArgs({
   options: {

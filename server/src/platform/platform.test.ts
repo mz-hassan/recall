@@ -13,6 +13,10 @@ import type { FastifyRequest } from 'fastify';
 import type { Moment, TranscriptChunk } from '../../../shared/contracts/lecture.ts';
 import { CURATED_BC_RUN_ID } from '../../../shared/contracts/lectureInteractions.ts';
 import type { ChatContext } from '../features/lecture/chat/context.ts';
+import { GraphService } from '../features/graph/service.ts';
+import { MemoryRepository, TestProvider } from '../features/graph/testSupport.ts';
+import { CourseSource, personalGraphId } from '../features/graph/personal.ts';
+import { DatasetSource } from '../data/dataset.ts';
 
 test('Mongo accounts share prepared notes and preserve isolated lecture histories across restart', { timeout: 120_000 }, async t => {
   const mongo = await MongoMemoryServer.create({ binary: { version: '8.0.17' } });
@@ -82,6 +86,33 @@ test('Mongo accounts share prepared notes and preserve isolated lecture historie
       assert.equal((await put(alice, { courseId: 'cv', lectureId: '7', title: 'x'.repeat(121) })).statusCode, 400);
       assert.equal((await put(alice, { courseId: 'cv', lectureId: '7', title: '   ' })).json().title, null);
       assert.deepEqual(await list(alice), []);
+    });
+    await t.test('a student\'s own course gets a personal knowledge graph, built when live capture stops', async () => {
+      const graphs = new GraphService(new MemoryRepository(), new CourseSource(new DatasetSource(), repository), new TestProvider());
+      const graphApp = await buildApp({ config: loadConfig({}), provider, repository, speechDecoder: decoder, graphService: graphs, graphProviderConfigured: true });
+      try {
+        const own = 'my-course-' + randomUUID().slice(0, 8), graph = `/api/courses/${own}/graph`;
+        assert.equal((await graphApp.inject(graph)).statusCode, 401);
+        assert.equal((await graphApp.inject({ url: graph, headers: { cookie: alice } })).statusCode, 403, 'not enrolled yet');
+        assert.equal((await graphApp.inject({ method: 'POST', url: '/api/auth/courses', headers: { cookie: alice }, payload: { courseId: own } })).statusCode, 200);
+        const empty = (await graphApp.inject({ url: graph, headers: { cookie: alice } })).json();
+        assert.deepEqual([empty.personal, empty.nodes.length, empty.availableLectures], [true, 0, []]);
+        assert.equal((await graphApp.inject('/api/courses/cs50/graph')).json().personal, false, 'built-in courses keep their shared graph');
+        assert.equal((await graphApp.inject('/api/courses/cv/graph')).statusCode, 401, 'CV materials need enrollment, so its graph does too');
+
+        const headers = { cookie: alice, 'x-recall-microphone': '1' }, base = `/api/lectures/${own}/1/microphone`;
+        const { runId } = (await graphApp.inject({ method: 'POST', url: base, headers, payload: {} })).json();
+        await graphApp.inject({ method: 'POST', url: base + '/audio', headers, payload: { runId, seq: 1, time: 0, endTime: 12, audio: 'A'.repeat(64) } });
+        assert.equal((await graphApp.inject({ method: 'POST', url: base + '/finish', headers, payload: { runId } })).statusCode, 200);
+        await graphs.idle();
+        const built = (await graphApp.inject({ url: graph, headers: { cookie: alice } })).json();
+        assert.deepEqual(built.availableLectures.map((item: { id: string }) => item.id), ['1']);
+        assert.deepEqual(built.jobs.map((job: { lectureId: string; courseId: string }) => [job.lectureId, job.courseId]), [['1', personalGraphId(own, aliceId)]],
+          'stopping the capture started a build of the student\'s own graph');
+        await graphApp.inject({ method: 'POST', url: '/api/auth/courses', headers: { cookie: bob }, payload: { courseId: own } });
+        const theirs = (await graphApp.inject({ url: graph, headers: { cookie: bob } })).json();
+        assert.deepEqual([theirs.jobs.length, theirs.availableLectures.length], [0, 0], 'a classmate in the same course sees none of it');
+      } finally { await graphs.close(); await graphApp.close(); }
     });
     await t.test('bookmarks are idempotent, private, and resolve only existing topics', async () => {
       const url = '/api/account/bookmarks';
